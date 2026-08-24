@@ -1,59 +1,97 @@
-# PocChatFrontend
+# Frontend - PoC Concilianet (Salas de Audiencias)
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 21.2.21.
+Este proyecto es la interfaz de usuario construida en Angular para la Prueba de Concepto (PoC) del sistema de audiencias virtuales. Integra chat en tiempo real mediante WebSockets (STOMP) y videollamadas controladas a través de la API externa de Jitsi Meet.
 
-## Development server
+## Requisitos Previos
 
-To start a local development server, run:
+Asegúrate de tener instalados en tu entorno de desarrollo:
 
-```bash
-ng serve
-```
+- **Node.js** (v18 o superior recomendado)
+- **Angular CLI** (`npm install -g @angular/cli`)
 
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
+---
 
-## Code scaffolding
+## Instalación y Ejecución Local
 
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
-
-```bash
-ng generate component component-name
-```
-
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
+1. **Instalar dependencias:**
+   Clona el repositorio y ejecuta el siguiente comando en la raíz del proyecto para descargar los paquetes necesarios:
 
 ```bash
-ng generate --help
+  npm install
 ```
 
-## Building
+2. Levantar el servidor de desarrollo:
+   Ejecuta la aplicación de Angular:
 
-To build the project run:
-
-```bash
-ng build
+```Bash
+  ng serve
 ```
 
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
+La aplicación estará disponible en http://localhost:4200.
 
-## Running unit tests
+## Prueba de Arquitectura Distribuida (Redis Pub/Sub)
 
-To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:
+Para comprobar que Redis está sincronizando correctamente los mensajes de chat entre múltiples instancias del backend, debes simular un entorno distribuido levantando tu API de Spring Boot dos veces en puertos distintos.
 
-```bash
-ng test
+## Paso 1: Levantar las instancias del Backend
+
+Asegúrate de tener tu contenedor de Redis corriendo. Luego, abre dos terminales distintas en la raíz de tu proyecto backend y ejecuta:
+
+Terminal 1 (Instancia A):
+
+```Bash
+# Sobrescribimos la variable del puerto temporalmente para esta ejecución
+SERVER_PORT=8083 ./mvnw spring-boot:run
 ```
 
-## Running end-to-end tests
+Terminal 2 (Instancia B):
 
-For end-to-end (e2e) testing, run:
-
-```bash
-ng e2e
+```Bash
+SERVER_PORT=8082 ./mvnw spring-boot:run
 ```
 
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
+(Nota: Si usas tu IDE para ejecutar el proyecto, simplemente duplica tu configuración de ejecución y modifícale la variable de entorno SERVER_PORT a la segunda).
 
-## Additional Resources
+### Paso 2: Configurar los clientes en el Frontend
 
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+1. Abre dos pestañas en tu navegador apuntando a http://localhost:4200.
+
+2. Pestaña 1 (Conciliador):
+
+   - Selecciona el backend Spring Boot - Puerto 8083.
+
+   - Ingresa tu nombre.
+
+   - Marca la casilla "Soy el Conciliador / Administrador".
+
+   - Haz clic en "Unirse a la Audiencia".
+
+3. Pestaña 2 (Consumidor/Proveedor):
+
+   - Selecciona el backend Spring Boot - Puerto 8082.
+
+   - Ingresa un nombre distinto.
+
+   - Deja la casilla desmarcada.
+
+   - Haz clic en "Unirse a la Audiencia".
+
+### Paso 3: Validar la comunicación
+
+Escribe un mensaje desde cualquiera de las dos pestañas. El flujo que ocurrirá es:
+
+1. El usuario de la Pestaña 1 envía el mensaje al backend en el puerto 8083.
+
+2. El backend 8083 guarda en la base de datos y publica el mensaje en Redis.
+
+3. El backend 8082 escucha a Redis, recibe el mensaje y lo empuja vía WebSocket a la Pestaña 2.
+
+Si el mensaje aparece instantáneamente en ambas pantallas, tu arquitectura pub/sub con Redis funciona a la perfección.
+
+## Tecnologías Utilizadas
+
+- Angular (Standalone Components, Signals)
+
+- @stomp/stompjs (Cliente STOMP para WebSockets)
+
+- Jitsi Meet External API (Gestión e incrustación de videollamadas seguras)

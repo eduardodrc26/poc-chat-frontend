@@ -1,0 +1,98 @@
+<div
+  style="
+    font-family: Arial, sans-serif;
+    max-width: 600px;
+    margin: 20px auto;
+    padding: 20px;
+    border: 1px solid #ccc;
+    border-radius: 10px;
+  "
+>
+  <h2>⚖️ PoC Concilianet: Sala {{ expedienteId }}</h2>
+
+  <div
+    *ngIf="!conectado"
+    style="margin-bottom: 20px; background: #f9f9f9; padding: 15px; border-radius: 5px"
+  >
+    <label>¿Quién eres? (Ej. Consumidor Juan):</label><br />
+    <input
+      [(ngModel)]="remitente"
+      type="text"
+      style="width: 100%; padding: 8px; margin: 10px 0"
+    /><br />
+    <button
+      (click)="conectar()"
+      [disabled]="!remitente"
+      style="
+        padding: 10px 20px;
+        background: #004d40;
+        color: white;
+        border: none;
+        border-radius: 5px;
+        cursor: pointer;
+      "
+    >
+      Unirse a la Audiencia
+    </button>
+  </div>
+
+  <div *ngIf="conectado">
+    <button
+      (click)="desconectar()"
+      style="
+        background: red;
+        color: white;
+        border: none;
+        padding: 5px 10px;
+        border-radius: 3px;
+        cursor: pointer;
+      "
+    >
+      Desconectar
+    </button>
+
+    <div
+      style="
+        height: 300px;
+        overflow-y: auto;
+        border: 1px solid #ddd;
+        margin: 15px 0;
+        padding: 10px;
+        background: #fafafa;
+      "
+    >
+      <div
+        *ngFor="let m of mensajes"
+        style="
+          margin-bottom: 10px;
+          padding: 10px;
+          background: white;
+          border-radius: 5px;
+          border-left: 4px solid #004d40;
+        "
+      >
+        <strong style="color: #004d40">{{ m.remitente }}</strong>
+        <span style="font-size: 0.8em; color: gray; margin-left: 10px">{{
+          m.fechaEnvio | date: 'shortTime'
+        }}</span>
+        <p style="margin: 5px 0 0 0">{{ m.contenido }}</p>
+      </div>
+    </div>
+
+    <div style="display: flex; gap: 10px">
+      <input
+        [(ngModel)]="nuevoMensaje"
+        (keyup.enter)="enviarMensaje()"
+        type="text"
+        placeholder="Escribe un mensaje..."
+        style="flex: 1; padding: 10px"
+      />
+      <button
+        (click)="enviarMensaje()"
+        style="padding: 10px 20px; background: #004d40; color: white; border: none; cursor: pointer"
+      >
+        Enviar
+      </button>
+    </div>
+  </div>
+</div>
