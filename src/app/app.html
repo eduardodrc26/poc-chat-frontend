@@ -22,7 +22,6 @@
     <label>
       <strong>Backend:</strong>
     </label>
-
     <select
       [(ngModel)]="puertoBackend"
       [disabled]="conectando()"
@@ -37,7 +36,6 @@
       <strong>¿Quién eres?</strong>
       (Ej. Consumidor Juan / Conciliador):
     </label>
-
     <input
       [(ngModel)]="remitente"
       type="text"
@@ -46,16 +44,14 @@
     />
 
     <!-- Nuevo Checkbox para rol de administrador -->
-    <label style="display: block; margin: 10px 0; cursor: pointer">
+    <label style="display: block; margin: 10px 0; cursor: pointer;">
       <input type="checkbox" [(ngModel)]="esAdmin" [disabled]="conectando()" />
       <strong>Soy el Conciliador / Administrador</strong>
     </label>
 
     <!-- Información del backend seleccionado -->
     <div style="background: #e8f5e9; padding: 10px; border-radius: 5px; margin: 10px 0">
-      Esta pestaña se conectará a:
-
-      <strong> http://localhost:{{ puertoBackend }} </strong>
+      Esta pestaña se conectará a: <strong> http://localhost:{{ puertoBackend }} </strong>
     </div>
 
     <button
@@ -80,43 +76,17 @@
 
   <div *ngIf="conectado()">
     <div style="background: #e8f5e9; padding: 10px; border-radius: 5px; margin-bottom: 15px">
-      <strong>🟢 Conectado</strong>
-
-      <br />
-
-      Usuario:
-      <strong>{{ remitente }}</strong>
-
-      <br />
-
-      Backend:
-      <strong>localhost:{{ puertoBackend }}</strong>
-
-      <br />
-
-      Sala:
-      <strong>{{ expedienteId }}</strong>
+      <strong>🟢 Conectado</strong><br />
+      Usuario: <strong>{{ remitente }}</strong> <span *ngIf="esAdmin" style="color: #004d40; font-weight: bold;">(Administrador)</span><br />
+      Backend: <strong>localhost:{{ puertoBackend }}</strong><br />
+      Sala: <strong>{{ expedienteId }}</strong>
     </div>
 
-    <div
-      style="
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 15px;
-      "
-    >
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
       <!-- Desconectar -->
       <button
         (click)="desconectar()"
-        style="
-          background: red;
-          color: white;
-          border: none;
-          padding: 8px 15px;
-          border-radius: 3px;
-          cursor: pointer;
-        "
+        style="background: red; color: white; border: none; padding: 8px 15px; border-radius: 3px; cursor: pointer;"
       >
         Salir de la Audiencia
       </button>
@@ -125,14 +95,7 @@
       <button
         *ngIf="!enVideollamada()"
         (click)="iniciarVideollamada()"
-        style="
-          background: #0d47a1;
-          color: white;
-          border: none;
-          padding: 8px 15px;
-          border-radius: 5px;
-          cursor: pointer;
-        "
+        style="background: #0d47a1; color: white; border: none; padding: 8px 15px; border-radius: 5px; cursor: pointer;"
       >
         📹 Iniciar Videollamada de Audiencia
       </button>
@@ -141,21 +104,14 @@
       <button
         *ngIf="enVideollamada()"
         (click)="colgarVideollamada()"
-        style="
-          background: #b71c1c;
-          color: white;
-          border: none;
-          padding: 8px 15px;
-          border-radius: 5px;
-          cursor: pointer;
-        "
+        style="background: #b71c1c; color: white; border: none; padding: 8px 15px; border-radius: 5px; cursor: pointer;"
       >
         ❌ Salir de la Videollamada
       </button>
     </div>
 
     <!-- ========================================== -->
-    <!-- JITSI                                     -->
+    <!-- JITSI                                      -->
     <!-- ========================================== -->
 
     <div *ngIf="enVideollamada()" style="margin-bottom: 20px">
@@ -181,30 +137,45 @@
     >
       <div
         *ngFor="let m of mensajes()"
-        style="
-          margin-bottom: 10px;
-          padding: 10px;
-          background: white;
-          border-radius: 5px;
-          border-left: 4px solid #004d40;
-        "
+        style="margin-bottom: 10px; padding: 10px; background: white; border-radius: 5px;"
+        [ngStyle]="{'border-left': m.esSistema ? '4px solid #f57c00' : '4px solid #004d40'}"
       >
-        <strong style="color: #004d40">
-          {{ m.remitente }}
-        </strong>
+        <!-- RENDEREADO DE MENSAJE DE SISTEMA (VIDEOLLAMADA) -->
+        <div *ngIf="m.esSistema">
+          <strong style="color: #f57c00">⚙️ SISTEMA</strong>
+          <span style="font-size: 0.8em; color: gray; margin-left: 10px">
+            {{ m.fechaEnvio | date: 'shortTime' }}
+          </span>
+          <p style="margin: 5px 0 10px 0; font-weight: bold;">
+            📹 {{ m.contenido }} ({{ m.remitente }})
+          </p>
+          
+          <!-- Botón de Transcripción -->
+          <button 
+            (click)="m.mostrarTrans = !m.mostrarTrans"
+            style="background: #e0e0e0; border: none; padding: 5px 10px; border-radius: 4px; cursor: pointer;">
+            {{ m.mostrarTrans ? 'Ocultar Transcripción' : 'Ver Transcripción' }}
+          </button>
 
-        <span style="font-size: 0.8em; color: gray; margin-left: 10px">
-          {{ m.fechaEnvio | date: 'shortTime' }}
-        </span>
+          <!-- Acordeón de la Transcripción -->
+          <div *ngIf="m.mostrarTrans" style="margin-top: 10px; padding: 10px; background: #fff3e0; border-radius: 5px; font-style: italic;">
+            {{ m.transcripcion ? m.transcripcion : 'Sin audio detectado.' }}
+          </div>
+        </div>
 
-        <p style="margin: 5px 0 0 0">
-          {{ m.contenido }}
-        </p>
+        <!-- RENDEREADO DE MENSAJE DE CHAT NORMAL -->
+        <div *ngIf="!m.esSistema">
+          <strong style="color: #004d40">{{ m.remitente }}</strong>
+          <span style="font-size: 0.8em; color: gray; margin-left: 10px">
+            {{ m.fechaEnvio | date: 'shortTime' }}
+          </span>
+          <p style="margin: 5px 0 0 0">{{ m.contenido }}</p>
+        </div>
       </div>
     </div>
 
     <!-- ========================================== -->
-    <!-- ENVIAR MENSAJE                            -->
+    <!-- ENVIAR MENSAJE                             -->
     <!-- ========================================== -->
 
     <div style="display: flex; gap: 10px">
@@ -215,7 +186,6 @@
         placeholder="Escribe un mensaje..."
         style="flex: 1; padding: 10px"
       />
-
       <button
         (click)="enviarMensaje()"
         style="padding: 10px 20px; background: #004d40; color: white; border: none; cursor: pointer"

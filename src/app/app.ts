@@ -14,7 +14,11 @@ declare var JitsiMeetExternalAPI: any;
 export class App implements OnDestroy {
   private stompClient!: Client;
   private jitsiApi: any;
-  private motorReconocimientoVoz: any;
+
+  // Variables para la grabación de audio
+  private grabadoraAudio: any;
+  private fragmentosAudio: any[] = [];
+  private streamAudioLocal: MediaStream | null = null;
 
   // ============================================
   // ESTADO Y DATOS
@@ -23,16 +27,18 @@ export class App implements OnDestroy {
   public conectando = signal(false);
   public mensajes = signal<any[]>([]);
   public enVideollamada = signal(false);
-  public transcripcionAcumulada: string = ''; // Guardará todo lo que se hable
-  public esAdmin: boolean = false;
 
+  // Datos del formulario
   public remitente: string = '';
   public nuevoMensaje: string = '';
   public expedienteId: string = 'EXP-001';
   public puertoBackend: string = '8083';
 
+  // Rol de administrador
+  public esAdmin: boolean = false;
+
   // ============================================
-  // LÓGICA DE CHAT (Mantenida intacta)
+  // LÓGICA DE CHAT
   // ============================================
   conectar() {
     if (!this.remitente) return;
@@ -49,6 +55,7 @@ export class App implements OnDestroy {
       this.stompClient.subscribe(`/sala/${this.expedienteId}`, (mensajeRecibido) => {
         if (mensajeRecibido.body) {
           const nuevo = JSON.parse(mensajeRecibido.body);
+          if (nuevo.esSistema) nuevo.mostrarTrans = false;
           this.mensajes.update((lista) => [...lista, nuevo]);
         }
       });
@@ -60,7 +67,13 @@ export class App implements OnDestroy {
     try {
       const url = `http://localhost:${this.puertoBackend}/api/chat/historial/${this.expedienteId}`;
       const respuesta = await fetch(url);
-      if (respuesta.ok) this.mensajes.set(await respuesta.json());
+      if (respuesta.ok) {
+        const historial = await respuesta.json();
+        historial.forEach((m: any) => {
+          if (m.esSistema) m.mostrarTrans = false;
+        });
+        this.mensajes.set(historial);
+      }
     } catch (error) {
       console.error('❌ Error al cargar historial:', error);
     }
@@ -76,13 +89,13 @@ export class App implements OnDestroy {
   }
 
   // ============================================
-  // VIDEOLLAMADA JITSI LOCAL + TRANSCRIPCIÓN
+  // VIDEOLLAMADA JITSI LOCAL + GRABACIÓN
   // ============================================
   async iniciarVideollamada() {
     this.enVideollamada.set(true);
 
     try {
-      // 1. Pedir autorización y configuración al Backend (Spring Boot)
+      // 1. Pedir autorización al Backend enviando el rol (esAdmin)
       const urlConfig = `http://localhost:${this.puertoBackend}/api/audiencias/${this.expedienteId}/jitsi-config?remitente=${this.remitente}&esAdmin=${this.esAdmin}`;
       const respuesta = await fetch(urlConfig);
 
@@ -98,43 +111,45 @@ export class App implements OnDestroy {
           width: '100%',
           height: '100%',
           parentNode: document.querySelector('#jitsi-container'),
-          jwt: config.jwtToken, // Inyectamos seguridad del backend
+          jwt: config.jwtToken,
           userInfo: { displayName: config.usuario },
           configOverwrite: {
             startWithAudioMuted: false,
             startWithVideoMuted: false,
+            prejoinPageEnabled: false,
 
-            // ==========================================
-            // RESTRICCIONES DE INTERFAZ (Frontend)
-            // ==========================================
-            // Oculta la estrella de moderador
+            // RESTRICCIONES VISUALES
             disableModeratorIndicator: !this.esAdmin,
-
-            // Deshabilita silenciar a otros
             disableRemoteMute: !this.esAdmin,
-
             remoteVideoMenu: {
-              // Deshabilita el botón de expulsar de la llamada
               disableKick: !this.esAdmin,
-              disableGrantModerator: true,
+              disableGrantModerator: true
             },
-
             participantsPane: {
-              // Oculta las pestañas de control masivo
               hideModeratorSettingsTab: !this.esAdmin,
               hideMoreActionsButton: !this.esAdmin,
-              hideMuteAllButton: !this.esAdmin,
-            },
+              hideMuteAllButton: !this.esAdmin
+            }
           },
         };
 
         this.jitsiApi = new JitsiMeetExternalAPI(config.dominio, options);
-        this.iniciarTranscripcion();
+
+        // 3. Iniciar la grabación de audio
+        this.iniciarGrabacionAudio();
+
+        // 4. Escuchar eventos de Jitsi
         this.jitsiApi.addEventListeners({
           readyToClose: () => this.colgarVideollamada(),
+          
+          audioMuteStatusChanged: (evento: any) => {
+            if (this.streamAudioLocal) {
+              this.streamAudioLocal.getAudioTracks()[0].enabled = !evento.muted;
+              console.log(evento.muted ? '🔇 Grabación interna pausada' : '🔊 Grabación interna reanudada');
+            }
+          }
         });
 
-        // 3. Iniciar el motor de Transcripción
       }, 100);
     } catch (error) {
       console.error('❌ Error al autorizar videollamada:', error);
@@ -142,27 +157,29 @@ export class App implements OnDestroy {
     }
   }
 
-  iniciarTranscripcion() {
-    const SpeechRecognition =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+  async iniciarGrabacionAudio() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        } 
+      });
+      
+      this.streamAudioLocal = stream;
+      this.grabadoraAudio = new MediaRecorder(stream);
+      this.fragmentosAudio = [];
 
-    if (!SpeechRecognition) {
-      console.warn('⚠️ Tu navegador no soporta transcripción nativa.');
-      return;
+      this.grabadoraAudio.ondataavailable = (evento: any) => {
+        if (evento.data.size > 0) this.fragmentosAudio.push(evento.data);
+      };
+
+      this.grabadoraAudio.start();
+      console.log('🎙️ Grabación de audio iniciada (Con supresión de ruido)');
+    } catch (error) {
+      console.error('❌ Error al acceder al micrófono:', error);
     }
-
-    this.motorReconocimientoVoz = new SpeechRecognition();
-    this.motorReconocimientoVoz.lang = 'es-MX'; // Idioma español México
-    this.motorReconocimientoVoz.continuous = true;
-    this.motorReconocimientoVoz.interimResults = false;
-
-    this.motorReconocimientoVoz.onresult = (event: any) => {
-      const texto = event.results[event.results.length - 1][0].transcript;
-      this.transcripcionAcumulada += `[${this.remitente}]: ${texto}\n`;
-      console.log('📝 Texto capturado:', texto);
-    };
-
-    this.motorReconocimientoVoz.start();
   }
 
   async colgarVideollamada() {
@@ -171,26 +188,91 @@ export class App implements OnDestroy {
       this.jitsiApi = null;
     }
 
-    // Detener transcripción y mandar a Java
-    if (this.motorReconocimientoVoz) {
-      this.motorReconocimientoVoz.stop();
-      console.log('📤 Enviando transcripción a Spring Boot...');
+    if (this.grabadoraAudio && this.grabadoraAudio.state !== 'inactive') {
+      this.grabadoraAudio.onstop = async () => {
+        console.log('🔄 Procesando y convirtiendo audio a formato WAV (PCM 16kHz)...');
 
-      // Enviamos el texto al backend para que lo guarde como archivo adjunto
-      try {
-        await fetch(`http://localhost:8083/api/audiencias/${this.expedienteId}/transcripciones`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ texto: this.transcripcionAcumulada }),
-        });
-        console.log('✅ Transcripción guardada exitosamente.');
-      } catch (error) {
-        console.error('❌ Error enviando transcripción:', error);
+        try {
+          // 1. Obtener el archivo comprimido (WebM)
+          const blobOriginal = new Blob(this.fragmentosAudio);
+          const arrayBuffer = await blobOriginal.arrayBuffer();
+
+          // 2. Decodificar y forzar a 16000 Hz
+          const audioContext = new window.AudioContext({ sampleRate: 16000 });
+          const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+
+          // 3. Extraer el canal mono
+          const pcmData = audioBuffer.getChannelData(0);
+
+          // 4. Crear el archivo WAV verdadero
+          const blobWav = this.crearArchivoWav(pcmData, 16000);
+
+          // 5. Enviar a Spring Boot
+          console.log('📤 Enviando archivo WAV puro a Spring Boot...');
+          const formData = new FormData();
+          formData.append('audio', blobWav, 'grabacion.wav');
+
+          const respuesta = await fetch(`http://localhost:${this.puertoBackend}/api/audiencias/${this.expedienteId}/transcripciones/audio?remitente=${this.remitente}`, {
+            method: 'POST',
+            body: formData,
+          });
+
+          if (respuesta.ok) {
+            console.log('✅ Audio enviado exitosamente.');
+          } else {
+            console.error('❌ Error en el servidor al transcribir:', respuesta.statusText);
+          }
+        } catch (error) {
+          console.error('❌ Error en la conversión de audio:', error);
+        }
+      };
+      
+      this.grabadoraAudio.stop();
+      
+      // Apagar físicamente el micrófono del navegador
+      if (this.streamAudioLocal) {
+        this.streamAudioLocal.getTracks().forEach(track => track.stop());
+        this.streamAudioLocal = null;
       }
-      // Aquí harías el fetch POST a tu backend para guardar this.transcripcionAcumulada
     }
 
     this.enVideollamada.set(false);
+  }
+
+  // ============================================
+  // CONVERTIDOR DE AUDIO (PCM WAV)
+  // ============================================
+  crearArchivoWav(pcmData: Float32Array, sampleRate: number): Blob {
+    const wavBuffer = new ArrayBuffer(44 + pcmData.length * 2);
+    const view = new DataView(wavBuffer);
+
+    const writeString = (view: DataView, offset: number, string: string) => {
+      for (let i = 0; i < string.length; i++) {
+        view.setUint8(offset + i, string.charCodeAt(i));
+      }
+    };
+
+    writeString(view, 0, 'RIFF');
+    view.setUint32(4, 36 + pcmData.length * 2, true);
+    writeString(view, 8, 'WAVE');
+    writeString(view, 12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // Formato PCM
+    view.setUint16(22, 1, true); // Canales Mono
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true); // Bits por muestra (16-bit)
+    writeString(view, 36, 'data');
+    view.setUint32(40, pcmData.length * 2, true);
+
+    let offset = 44;
+    for (let i = 0; i < pcmData.length; i++, offset += 2) {
+      let s = Math.max(-1, Math.min(1, pcmData[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    }
+
+    return new Blob([wavBuffer], { type: 'audio/wav' });
   }
 
   desconectar() {
