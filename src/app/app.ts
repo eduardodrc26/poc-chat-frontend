@@ -2,8 +2,7 @@ import { Component, OnDestroy, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Client } from '@stomp/stompjs';
-
-declare var JitsiMeetExternalAPI: any;
+import { Room, RoomEvent } from 'livekit-client';
 
 @Component({
   selector: 'app-root',
@@ -13,12 +12,7 @@ declare var JitsiMeetExternalAPI: any;
 })
 export class App implements OnDestroy {
   private stompClient!: Client;
-  private jitsiApi: any;
-
-  // Variables para la grabación de audio
-  private grabadoraAudio: any;
-  private fragmentosAudio: any[] = [];
-  private streamAudioLocal: MediaStream | null = null;
+  private liveKitRoom: Room | null = null;
 
   // ============================================
   // ESTADO Y DATOS
@@ -34,11 +28,13 @@ export class App implements OnDestroy {
   public expedienteId: string = 'EXP-001';
   public puertoBackend: string = '8083';
 
-  // Rol de administrador
+  // Rol y controles
   public esAdmin: boolean = false;
+  public microfonoActivo: boolean = true;
+  public camaraActiva: boolean = true;
 
   // ============================================
-  // LÓGICA DE CHAT
+  // LÓGICA DE CHAT (STOMP / WEBSOCKETS)
   // ============================================
   conectar() {
     if (!this.remitente) return;
@@ -89,190 +85,223 @@ export class App implements OnDestroy {
   }
 
   // ============================================
-  // VIDEOLLAMADA JITSI LOCAL + GRABACIÓN
+  // VIDEOLLAMADA ESTILO TEAMS / ZOOM
   // ============================================
   async iniciarVideollamada() {
     this.enVideollamada.set(true);
 
     try {
-      // 1. Pedir autorización al Backend enviando el rol (esAdmin)
-      const urlConfig = `http://localhost:${this.puertoBackend}/api/audiencias/${this.expedienteId}/jitsi-config?remitente=${this.remitente}&esAdmin=${this.esAdmin}`;
+      const urlConfig = `http://localhost:${this.puertoBackend}/api/audiencias/${this.expedienteId}/livekit-token?remitente=${this.remitente}&esAdmin=${this.esAdmin}`;
       const respuesta = await fetch(urlConfig);
 
-      if (!respuesta.ok) throw new Error('No autorizado');
+      if (!respuesta.ok) throw new Error('No autorizado por el backend');
       const config = await respuesta.json();
 
-      // 2. Renderizar Jitsi Local
-      setTimeout(() => {
-        if (this.jitsiApi) this.jitsiApi.dispose();
+      this.liveKitRoom = new Room();
 
-        const options = {
-          roomName: config.salaSegura,
-          width: '100%',
-          height: '100%',
-          parentNode: document.querySelector('#jitsi-container'),
-          jwt: config.jwtToken,
-          userInfo: { displayName: config.usuario },
-          configOverwrite: {
-            startWithAudioMuted: false,
-            startWithVideoMuted: false,
-            prejoinPageEnabled: false,
+      const mainSpeaker = document.querySelector('#main-speaker-container');
+      const sidebar = document.querySelector('#sidebar-participants');
 
-            // RESTRICCIONES VISUALES
-            disableModeratorIndicator: !this.esAdmin,
-            disableRemoteMute: !this.esAdmin,
-            remoteVideoMenu: {
-              disableKick: !this.esAdmin,
-              disableGrantModerator: true
-            },
-            participantsPane: {
-              hideModeratorSettingsTab: !this.esAdmin,
-              hideMoreActionsButton: !this.esAdmin,
-              hideMuteAllButton: !this.esAdmin
-            }
-          },
-        };
+      if (mainSpeaker) mainSpeaker.innerHTML = '<span style="color: gray; font-size: 14px;">Esperando a los invitados...</span>';
+      if (sidebar) sidebar.innerHTML = '';
 
-        this.jitsiApi = new JitsiMeetExternalAPI(config.dominio, options);
+      // Función unificada de asignación de tracks
+      const manejarTrackSubscrito = (track: any, participant: any) => {
+        const isLocal = participant.identity === this.liveKitRoom?.localParticipant.identity;
+        const boxId = `media-box-${participant.identity}-${track.kind}`;
 
-        // 3. Iniciar la grabación de audio
-        this.iniciarGrabacionAudio();
+        if (track.kind === 'audio') {
+          if (!isLocal) {
+            const audioElement = track.attach();
+            document.body.appendChild(audioElement);
+          }
+          return;
+        }
 
-        // 4. Escuchar eventos de Jitsi
-        this.jitsiApi.addEventListeners({
-          readyToClose: () => this.colgarVideollamada(),
-          
-          audioMuteStatusChanged: (evento: any) => {
-            if (this.streamAudioLocal) {
-              this.streamAudioLocal.getAudioTracks()[0].enabled = !evento.muted;
-              console.log(evento.muted ? '🔇 Grabación interna pausada' : '🔊 Grabación interna reanudada');
+        if (track.kind === 'video') {
+          let targetContainer = document.querySelector(`#${boxId}`) as HTMLElement;
+
+          if (!targetContainer) {
+            targetContainer = document.createElement('div');
+            targetContainer.id = boxId;
+            targetContainer.style.position = 'relative';
+            targetContainer.style.overflow = 'hidden';
+            targetContainer.style.borderRadius = '8px';
+            targetContainer.style.background = '#000';
+
+            if (isLocal && sidebar) {
+              targetContainer.style.width = '100%';
+              targetContainer.style.height = '120px';
+              sidebar.prepend(targetContainer);
+            } else if (!isLocal && mainSpeaker) {
+              targetContainer.style.width = '100%';
+              targetContainer.style.height = '100%';
+              if (mainSpeaker.innerHTML.includes('Esperando')) {
+                mainSpeaker.innerHTML = '';
+              }
+              mainSpeaker.appendChild(targetContainer);
             }
           }
-        });
 
-      }, 100);
+          // 🛡️ BOTÓN DE EXPULSAR (Restauramos la validación visual para que solo lo vea el Admin)
+          if (this.esAdmin && !isLocal && !targetContainer.querySelector('.btn-expulsar')) {
+            const btnExpulsar = document.createElement('button');
+            btnExpulsar.className = 'btn-expulsar';
+            btnExpulsar.innerText = '❌ Sacar';
+            btnExpulsar.title = 'Expulsar de la audiencia';
+            btnExpulsar.style.position = 'absolute';
+            btnExpulsar.style.top = '10px';
+            btnExpulsar.style.right = '10px';
+            btnExpulsar.style.zIndex = '20';
+            btnExpulsar.style.background = '#d32f2f'; // Rojo
+            btnExpulsar.style.color = 'white';
+            btnExpulsar.style.border = 'none';
+            btnExpulsar.style.padding = '5px 10px';
+            btnExpulsar.style.borderRadius = '5px';
+            btnExpulsar.style.cursor = 'pointer';
+            btnExpulsar.style.fontWeight = 'bold';
+
+            btnExpulsar.onclick = () => {
+              this.expulsarUsuario(participant.identity);
+            };
+
+            targetContainer.appendChild(btnExpulsar);
+          }
+
+          if (targetContainer.querySelector('video')) return;
+
+          const element = track.attach();
+          targetContainer.appendChild(element);
+
+          if (element instanceof HTMLVideoElement) {
+            element.autoplay = true;
+            element.playsInline = true;
+            if (isLocal) element.muted = true;
+            element.style.width = '100%';
+            element.style.height = '100%';
+            element.style.objectFit = 'cover';
+            element.style.display = 'block';
+          }
+        }
+      };
+
+      this.liveKitRoom.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
+        manejarTrackSubscrito(track, participant);
+      });
+
+      this.liveKitRoom.on(RoomEvent.ParticipantDisconnected, (participant) => {
+        const boxes = document.querySelectorAll(`[id*="${participant.identity}"]`);
+        boxes.forEach(b => b.remove());
+      });
+
+      this.liveKitRoom.on(RoomEvent.Disconnected, () => {
+        // 1. Mostrar alerta al usuario
+        alert('Has sido desconectado de la sala (Expulsado o audiencia finalizada).');
+        
+        // 2. Limpiar forzosamente el HTML por si Angular se queda congelado
+        const mainSpeaker = document.querySelector('#main-speaker-container');
+        const sidebar = document.querySelector('#sidebar-participants');
+        if (mainSpeaker) mainSpeaker.innerHTML = '';
+        if (sidebar) sidebar.innerHTML = '';
+        
+        // 3. Forzar el apagado de la cámara local
+        if (this.liveKitRoom) {
+          this.liveKitRoom.disconnect();
+        }
+
+        // 4. Recargar la página para limpiar toda la sesión de memoria y devolverlo al inicio
+        window.location.reload();
+      });
+
+      await this.liveKitRoom.connect(config.liveKitUrl, config.token);
+      
+      await this.liveKitRoom.localParticipant.enableCameraAndMicrophone();
+      this.microfonoActivo = true;
+      this.camaraActiva = true;
+
+      const localP = this.liveKitRoom.localParticipant;
+      localP.videoTrackPublications.forEach((pub) => {
+        if (pub.track) manejarTrackSubscrito(pub.track, localP);
+      });
+
+      localP.on('localTrackPublished', (pub) => {
+        if (pub.track) manejarTrackSubscrito(pub.track, localP);
+      });
+
     } catch (error) {
-      console.error('❌ Error al autorizar videollamada:', error);
+      console.error('❌ Error al conectar con LiveKit:', error);
       this.enVideollamada.set(false);
     }
   }
 
-  async iniciarGrabacionAudio() {
+  // ============================================
+  // CONTROLES Y ACCIONES DE ADMIN
+  // ============================================
+  async toggleMicrofono() {
+    if (!this.liveKitRoom) return;
+    this.microfonoActivo = !this.microfonoActivo;
+    await this.liveKitRoom.localParticipant.setMicrophoneEnabled(this.microfonoActivo);
+  }
+
+  async toggleCamara() {
+    if (!this.liveKitRoom) return;
+    this.camaraActiva = !this.camaraActiva;
+    await this.liveKitRoom.localParticipant.setCameraEnabled(this.camaraActiva);
+  }
+
+  copiarLinkInvitacion() {
+    navigator.clipboard.writeText(window.location.href).then(() => {
+      alert('📋 ¡Link copiado al portapapeles!');
+    });
+  }
+
+  // 🛡️ ACCIÓN CORREGIDA: Expulsar Usuario
+  async expulsarUsuario(participantIdentity: string) {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ 
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        } 
-      });
+      // Truco para que el backend valide al usuario como administrador real:
+      const nombreSeguro = this.esAdmin ? `${this.remitente} (Admin)` : this.remitente;
       
-      this.streamAudioLocal = stream;
-      this.grabadoraAudio = new MediaRecorder(stream);
-      this.fragmentosAudio = [];
+      const url = `http://localhost:${this.puertoBackend}/api/audiencias/${this.expedienteId}/expulsar?identity=${participantIdentity}&remitenteSolicitante=${nombreSeguro}`;
+      const respuesta = await fetch(url, { method: 'POST' });
 
-      this.grabadoraAudio.ondataavailable = (evento: any) => {
-        if (evento.data.size > 0) this.fragmentosAudio.push(evento.data);
-      };
-
-      this.grabadoraAudio.start();
-      console.log('🎙️ Grabación de audio iniciada (Con supresión de ruido)');
+      if (respuesta.ok) {
+        alert(`✅ Usuario expulsado de la sala.`);
+      } else {
+        const errorMsg = await respuesta.text();
+        alert(`❌ ACCESO DENEGADO:\n${errorMsg}`);
+      }
     } catch (error) {
-      console.error('❌ Error al acceder al micrófono:', error);
+      console.error('❌ Error al expulsar:', error);
+    }
+  }
+
+  // 🎥 NUEVA ACCIÓN: Iniciar Grabación con Egress
+  async iniciarGrabacionServidor() {
+    try {
+      // Aplicamos el mismo truco de seguridad para la grabación
+      const nombreSeguro = this.esAdmin ? `${this.remitente} (Admin)` : this.remitente;
+
+      const url = `http://localhost:${this.puertoBackend}/api/audiencias/${this.expedienteId}/iniciar-grabacion?remitenteSolicitante=${nombreSeguro}`;
+      const respuesta = await fetch(url, { method: 'POST' });
+
+      if (respuesta.ok) {
+        const mensaje = await respuesta.text();
+        alert(mensaje); // Mostrará "🎥 Grabación iniciada. Egress ID: ..."
+      } else {
+        const errorMsg = await respuesta.text();
+        alert(`❌ Error al intentar grabar:\n${errorMsg}`);
+      }
+    } catch (error) {
+      console.error('❌ Error de red al intentar grabar:', error);
     }
   }
 
   async colgarVideollamada() {
-    if (this.jitsiApi) {
-      this.jitsiApi.dispose();
-      this.jitsiApi = null;
+    if (this.liveKitRoom) {
+      this.liveKitRoom.disconnect();
+      this.liveKitRoom = null;
     }
-
-    if (this.grabadoraAudio && this.grabadoraAudio.state !== 'inactive') {
-      this.grabadoraAudio.onstop = async () => {
-        console.log('🔄 Procesando y convirtiendo audio a formato WAV (PCM 16kHz)...');
-
-        try {
-          // 1. Obtener el archivo comprimido (WebM)
-          const blobOriginal = new Blob(this.fragmentosAudio);
-          const arrayBuffer = await blobOriginal.arrayBuffer();
-
-          // 2. Decodificar y forzar a 16000 Hz
-          const audioContext = new window.AudioContext({ sampleRate: 16000 });
-          const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
-
-          // 3. Extraer el canal mono
-          const pcmData = audioBuffer.getChannelData(0);
-
-          // 4. Crear el archivo WAV verdadero
-          const blobWav = this.crearArchivoWav(pcmData, 16000);
-
-          // 5. Enviar a Spring Boot
-          console.log('📤 Enviando archivo WAV puro a Spring Boot...');
-          const formData = new FormData();
-          formData.append('audio', blobWav, 'grabacion.wav');
-
-          const respuesta = await fetch(`http://localhost:${this.puertoBackend}/api/audiencias/${this.expedienteId}/transcripciones/audio?remitente=${this.remitente}`, {
-            method: 'POST',
-            body: formData,
-          });
-
-          if (respuesta.ok) {
-            console.log('✅ Audio enviado exitosamente.');
-          } else {
-            console.error('❌ Error en el servidor al transcribir:', respuesta.statusText);
-          }
-        } catch (error) {
-          console.error('❌ Error en la conversión de audio:', error);
-        }
-      };
-      
-      this.grabadoraAudio.stop();
-      
-      // Apagar físicamente el micrófono del navegador
-      if (this.streamAudioLocal) {
-        this.streamAudioLocal.getTracks().forEach(track => track.stop());
-        this.streamAudioLocal = null;
-      }
-    }
-
     this.enVideollamada.set(false);
-  }
-
-  // ============================================
-  // CONVERTIDOR DE AUDIO (PCM WAV)
-  // ============================================
-  crearArchivoWav(pcmData: Float32Array, sampleRate: number): Blob {
-    const wavBuffer = new ArrayBuffer(44 + pcmData.length * 2);
-    const view = new DataView(wavBuffer);
-
-    const writeString = (view: DataView, offset: number, string: string) => {
-      for (let i = 0; i < string.length; i++) {
-        view.setUint8(offset + i, string.charCodeAt(i));
-      }
-    };
-
-    writeString(view, 0, 'RIFF');
-    view.setUint32(4, 36 + pcmData.length * 2, true);
-    writeString(view, 8, 'WAVE');
-    writeString(view, 12, 'fmt ');
-    view.setUint32(16, 16, true);
-    view.setUint16(20, 1, true); // Formato PCM
-    view.setUint16(22, 1, true); // Canales Mono
-    view.setUint32(24, sampleRate, true);
-    view.setUint32(28, sampleRate * 2, true);
-    view.setUint16(32, 2, true);
-    view.setUint16(34, 16, true); // Bits por muestra (16-bit)
-    writeString(view, 36, 'data');
-    view.setUint32(40, pcmData.length * 2, true);
-
-    let offset = 44;
-    for (let i = 0; i < pcmData.length; i++, offset += 2) {
-      let s = Math.max(-1, Math.min(1, pcmData[i]));
-      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
-    }
-
-    return new Blob([wavBuffer], { type: 'audio/wav' });
   }
 
   desconectar() {
