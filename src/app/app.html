@@ -93,6 +93,9 @@
       >
         📹 Iniciar Videollamada de Audiencia
       </button>
+      <button *ngIf="esAdmin" (click)="procesarTranscripcion()" style="background: #2e7d32; color: white; border: none; padding: 6px 12px; border-radius: 15px; cursor: pointer; font-size: 12px; font-weight: bold; margin-left: 10px;">
+        📝 Generar Transcripción IA
+      </button>
     </div>
 
     <!-- ========================================== -->

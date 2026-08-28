@@ -296,6 +296,26 @@ export class App implements OnDestroy {
     }
   }
 
+  async procesarTranscripcion() {
+    try {
+      const nombreSeguro = this.esAdmin ? `${this.remitente} (Admin)` : this.remitente;
+      const url = `http://localhost:${this.puertoBackend}/api/audiencias/${this.expedienteId}/procesar-transcripcion?remitenteSolicitante=${nombreSeguro}`;
+      
+      alert('⏳ Iniciando extracción de audio e inteligencia artificial. Esto puede tardar unos segundos...');
+      
+      const respuesta = await fetch(url, { method: 'POST' });
+      const mensaje = await respuesta.text();
+      
+      if (respuesta.ok) {
+        alert(mensaje); // Mostrará éxito
+      } else {
+        alert(`❌ Error:\n${mensaje}`);
+      }
+    } catch (error) {
+      console.error('❌ Error de red al procesar:', error);
+    }
+  }
+
   async colgarVideollamada() {
     if (this.liveKitRoom) {
       this.liveKitRoom.disconnect();
